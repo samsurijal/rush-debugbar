@@ -1,5 +1,446 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rust Debugbar</title><style>
-:root{color-scheme:dark;font:14px system-ui;background:#0b1220;color:#e5edf8}body{margin:0;padding:24px}.wrap{max-width:1100px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center}.muted{color:#91a3bb}.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:20px 0}.card,table{background:#121e30;border:1px solid #26364d;border-radius:10px;padding:14px}.big{font-size:25px;font-weight:700}table{width:100%;border-collapse:collapse;padding:0}td,th{text-align:left;padding:12px;border-bottom:1px solid #26364d}button{background:#2563eb;color:white;border:0;border-radius:7px;padding:8px 12px;cursor:pointer}tr:hover{background:#1b2b43;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}.pill{color:#86efac}@media(max-width:700px){.cards{grid-template-columns:1fr}}
-</style></head><body><main class="wrap"><div class="top"><div><h1>Rust Debugbar</h1><div class="muted">Axum · SQLx · Reqwest · Frontend telemetry</div></div><button onclick="load()">Refresh</button></div><section class="cards"><div class="card"><div class="muted">Requests retained</div><div class="big" id="count">0</div></div><div class="card"><div class="muted">Average duration</div><div class="big" id="avg">0 ms</div></div><div class="card"><div class="muted">Errors</div><div class="big" id="errors">0</div></div></section><h2>Recent requests</h2><table><thead><tr><th>Method / Path</th><th>Status</th><th>Duration</th><th>Request ID</th></tr></thead><tbody id="rows"></tbody></table><section class="card" style="margin-top:16px"><h2>Request detail</h2><pre id="detail" class="muted">Pilih request untuk melihat detail.</pre></section></main><script>
-async function load(){const r=await fetch('/__debugbar/requests');if(!r.ok){document.querySelector('#detail').textContent='Akses ditolak atau endpoint tidak tersedia.';return}const a=await r.json();document.querySelector('#count').textContent=a.length;document.querySelector('#avg').textContent=(a.reduce((s,x)=>s+x.duration_ms,0)/(a.length||1)).toFixed(2)+' ms';document.querySelector('#errors').textContent=a.filter(x=>x.status>=500).length;document.querySelector('#rows').innerHTML=a.map(x=>`<tr data-id="${x.id}"><td>${esc(x.method+' '+x.path)}</td><td>${x.status}</td><td>${x.duration_ms.toFixed(2)} ms</td><td>${esc(x.id.slice(0,8))}</td></tr>`).join('');document.querySelectorAll('tr[data-id]').forEach(el=>el.onclick=async()=>{const d=await fetch('/__debugbar/requests/'+el.dataset.id);document.querySelector('#detail').textContent=JSON.stringify(await d.json(),null,2)})}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}load();setInterval(load,5000);
-</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="debugbar-base" content="__DEBUGBAR_BASE__">
+<meta name="debugbar-token-required" content="__DEBUGBAR_TOKEN_REQUIRED__">
+<title>Rust Debugbar</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--line:#30363d;--soft:#21262d;--text:#e6edf3;--muted:#8b949e;--accent:#f74c00;--ok:#3fb950;--warn:#d29922;--err:#f85149;--link:#58a6ff;--sql:#a371f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+header h1{font-size:15px;margin:0;color:var(--accent)}
+header .spacer{flex:1}
+button,select,input{background:var(--soft);color:var(--text);border:1px solid var(--line);border-radius:6px;font:inherit;padding:5px 9px}
+button{cursor:pointer}button:hover{border-color:var(--muted)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.live{display:inline-flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+main{display:grid;grid-template-columns:minmax(380px,44%) 1fr;height:calc(100vh - 50px)}
+.list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.filters{display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+.filters input[type=text]{flex:1;min-width:120px}
+.filters input[type=number]{width:90px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px;border-bottom:1px solid var(--line)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.card .n{font-size:18px;font-weight:600}.card .l{color:var(--muted);font-size:11px}
+.scroll{overflow:auto;flex:1}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--soft);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.03em;position:sticky;top:0;background:var(--bg)}
+tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--soft)}tbody tr.sel{background:#1f2a3a}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.muted{color:var(--muted)}
+.pill{display:inline-block;padding:0 6px;border-radius:9px;font-size:11px;background:var(--soft)}
+.pill.warn{background:#3b2e0a;color:var(--warn)}.pill.err{background:#3d1417;color:var(--err)}
+.detail{overflow:auto;min-height:0}
+.empty{padding:40px;color:var(--muted);text-align:center}
+.dhead{padding:12px 16px;border-bottom:1px solid var(--line)}
+.dhead h2{margin:0 0 4px;font-size:15px;word-break:break-all}
+.actions{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:0;background:var(--bg);z-index:2}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:9px 10px;white-space:nowrap}
+.tabs button.on{border-bottom-color:var(--accent)}
+.tabs .c{color:var(--muted);margin-left:4px}
+.pane{padding:12px 16px}
+.kv{display:grid;grid-template-columns:180px 1fr;gap:4px 12px}
+.kv div:nth-child(odd){color:var(--muted)}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px}
+td pre{background:none;border:0;padding:0}
+.lane{position:relative;height:14px;background:var(--panel);border-radius:3px;min-width:160px}
+.seg{position:absolute;top:2px;height:10px;border-radius:2px;min-width:2px;background:var(--muted)}
+.k-request{background:#6e7681}.k-sql,.k-sql_error{background:var(--sql)}.k-http,.k-http_error{background:var(--link)}.k-span{background:var(--ok)}.k-timer{background:var(--warn)}
+.wbox{border-left:3px solid var(--warn);background:#1c1a12;padding:8px 10px;margin-bottom:8px;border-radius:0 6px 6px 0}
+.wbox.err{border-color:var(--err);background:#1f1214}
+h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:10}
+.modal.open{display:flex}
+.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;width:min(720px,92vw);max-height:86vh;overflow:auto}
+.cmp td:nth-child(n+2){font-family:ui-monospace,monospace}
+.diff-up{color:var(--err)}.diff-down{color:var(--ok)}
+@media(max-width:900px){main{grid-template-columns:1fr;height:auto}.list{max-height:55vh}}
+</style>
+</head>
+<body>
+<header>
+  <h1>◆ Rust Debugbar</h1>
+  <span class="live" title="New requests appear as they finish"><span class="dot" id="liveDot"></span><label><input type="checkbox" id="live" checked> Live</label></span>
+  <span class="spacer"></span>
+  <button id="compareBtn" disabled title="Select two requests with the checkboxes">Compare</button>
+  <button id="infoBtn">Info</button>
+  <button id="tokenBtn">Token</button>
+  <button id="clearBtn" title="Delete all captured requests">Clear</button>
+</header>
+<main>
+  <section class="list">
+    <div class="cards">
+      <div class="card"><div class="n" id="cCount">0</div><div class="l">Requests</div></div>
+      <div class="card"><div class="n" id="cAvg">–</div><div class="l">Avg duration</div></div>
+      <div class="card"><div class="n" id="cSql">0</div><div class="l">Queries</div></div>
+      <div class="card"><div class="n" id="cErr">0</div><div class="l">With errors</div></div>
+    </div>
+    <form class="filters" id="filters">
+      <select name="method"><option value="">Any method</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+      <select name="status"><option value="">Any status</option><option>2xx</option><option>3xx</option><option>4xx</option><option>5xx</option></select>
+      <input type="text" name="path" placeholder="Path contains…">
+      <input type="number" name="min_ms" placeholder="≥ ms" min="0">
+      <label class="muted"><input type="checkbox" name="warnings" value="true"> Warnings only</label>
+    </form>
+    <div class="scroll">
+      <table>
+        <thead><tr><th></th><th>Request</th><th>Status</th><th>Time</th><th>SQL</th><th>When</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="listEmpty" hidden>No requests captured yet.</div>
+    </div>
+  </section>
+  <section class="detail" id="detail"><div class="empty">Select a request to inspect it.</div></section>
+</main>
+
+<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+
+<script>
+(() => {
+  'use strict';
+  const base = document.querySelector('meta[name="debugbar-base"]').content;
+  const tokenRequired = document.querySelector('meta[name="debugbar-token-required"]').content === 'true';
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ms = (v) => v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : v.toFixed(v < 10 ? 2 : 1) + ' ms';
+  const bytes = (v) => v == null ? '–' : v < 1024 ? v + ' B' : v < 1048576 ? (v / 1024).toFixed(1) + ' KB' : (v / 1048576).toFixed(1) + ' MB';
+  const sc = (s) => s >= 500 ? 'err' : s >= 400 ? 'warn' : 'ok';
+  const ago = (t) => { const s = (Date.now() - new Date(t)) / 1000; return s < 60 ? Math.round(s) + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : new Date(t).toLocaleTimeString(); };
+
+  let token = sessionStorage.getItem('debugbar-token') || '';
+  let records = [];
+  let selected = null;
+  let tab = 'overview';
+  const picked = new Set();
+  let stream = null;
+
+  function headers(extra = {}) {
+    const h = { ...extra };
+    if (token) h.authorization = 'Bearer ' + token;
+    return h;
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(base + path, { ...opts, headers: headers(opts.headers) });
+    if (res.status === 401) { askToken(); throw new Error('unauthorized'); }
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    return res.status === 204 ? null : res.json();
+  }
+
+  function askToken() {
+    const t = prompt('Debugbar token (kept in this browser tab only):', token);
+    if (t === null) return;
+    token = t.trim();
+    sessionStorage.setItem('debugbar-token', token);
+    refresh(); startStream();
+  }
+
+  // ------------------------------------------------------------------ list
+  function filterQuery() {
+    const fd = new FormData($('#filters'));
+    const q = new URLSearchParams();
+    for (const [k, v] of fd) if (v) q.set(k, v);
+    return q.toString();
+  }
+
+  async function refresh() {
+    try { records = await api('/requests?' + filterQuery()); } catch { return; }
+    renderList();
+  }
+
+  function renderList() {
+    $('#cCount').textContent = records.length;
+    $('#cAvg').textContent = records.length ? ms(records.reduce((s, r) => s + r.duration_ms, 0) / records.length) : '–';
+    $('#cSql').textContent = records.reduce((s, r) => s + r.sql_count, 0);
+    $('#cErr').textContent = records.filter((r) => r.error_count > 0).length;
+    $('#listEmpty').hidden = records.length > 0;
+    $('#rows').innerHTML = records.map((r) => `
+      <tr class="row ${r.id === selected ? 'sel' : ''}" data-id="${esc(r.id)}">
+        <td><input type="checkbox" data-pick="${esc(r.id)}" ${picked.has(r.id) ? 'checked' : ''}></td>
+        <td><span class="mono">${esc(r.method)}</span> ${esc(r.path)}${r.route && r.route !== r.path ? ` <span class="muted mono">${esc(r.route)}</span>` : ''}
+          ${r.panicked ? '<span class="pill err">panic</span>' : ''}${r.warning_count ? ` <span class="pill warn">${r.warning_count} ⚠</span>` : ''}</td>
+        <td class="${sc(r.status)}">${r.status}</td>
+        <td>${ms(r.duration_ms)}</td>
+        <td>${r.sql_count ? `${r.sql_count} <span class="muted">· ${ms(r.sql_ms)}</span>` : '<span class="muted">–</span>'}</td>
+        <td class="muted">${ago(r.started_at)}</td>
+      </tr>`).join('');
+    $('#compareBtn').disabled = picked.size !== 2;
+  }
+
+  $('#rows').addEventListener('click', (e) => {
+    const box = e.target.closest('[data-pick]');
+    if (box) {
+      const id = box.dataset.pick;
+      box.checked ? picked.add(id) : picked.delete(id);
+      while (picked.size > 2) picked.delete(picked.values().next().value);
+      renderList();
+      return;
+    }
+    const row = e.target.closest('tr[data-id]');
+    if (row) open(row.dataset.id);
+  });
+  $('#filters').addEventListener('input', () => { clearTimeout(refresh.t); refresh.t = setTimeout(refresh, 200); });
+  $('#filters').addEventListener('submit', (e) => e.preventDefault());
+
+  // ---------------------------------------------------------------- detail
+  const cache = new Map();
+  async function load(id) {
+    if (!cache.has(id)) cache.set(id, await api('/requests/' + encodeURIComponent(id)));
+    return cache.get(id);
+  }
+
+  async function open(id) {
+    selected = id;
+    history.replaceState(null, '', '?id=' + encodeURIComponent(id));
+    cache.delete(id); // browser events may have arrived since
+    renderList();
+    let r;
+    try { r = await load(id); } catch (e) { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    renderDetail(r);
+  }
+
+  const TABS = [
+    ['overview', 'Overview'], ['timeline', 'Timeline'], ['sql', 'Queries'], ['logs', 'Logs'], ['http', 'HTTP'],
+    ['request', 'Request'], ['response', 'Response'], ['browser', 'Browser'], ['raw', 'Raw'],
+  ];
+
+  function count(key, r) {
+    const s = r.summary || {};
+    return { sql: s.sql_count, logs: s.log_count, http: s.http_count, browser: (r.browser_events || []).length, timeline: (r.events || []).length }[key] || '';
+  }
+
+  function renderDetail(r) {
+    $('#detail').innerHTML = `
+      <div class="dhead">
+        <h2><span class="${sc(r.status)}">${r.status}</span> ${esc(r.method)} ${esc(r.uri)}</h2>
+        <div class="muted">${new Date(r.started_at).toLocaleString()} · ${ms(r.duration_ms)} · route ${esc(r.route || '–')} · <span class="mono">${esc(r.id)}</span></div>
+        <div class="actions">
+          <a href="${esc(base)}/requests/${encodeURIComponent(r.id)}/export?format=json" data-dl><button>Export JSON</button></a>
+          <a href="${esc(base)}/requests/${encodeURIComponent(r.id)}/export?format=har" data-dl><button>Export HAR</button></a>
+          <button data-copy-curl>Copy as cURL</button>
+        </div>
+      </div>
+      <nav class="tabs">${TABS.map(([k, n]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}">${n}${count(k, r) !== '' ? `<span class="c">${count(k, r)}</span>` : ''}</button>`).join('')}</nav>
+      <div class="pane">${pane(tab, r)}</div>`;
+  }
+
+  $('#detail').addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-tab]');
+    if (t) { tab = t.dataset.tab; renderDetail(await load(selected)); return; }
+    const dl = e.target.closest('a[data-dl]');
+    if (dl && token) { e.preventDefault(); download(dl.getAttribute('href')); return; }
+    if (e.target.closest('[data-copy-curl]')) { copyCurl(await load(selected)); return; }
+    const ex = e.target.closest('[data-explain]');
+    if (ex) explain(ex, Number(ex.dataset.explain));
+  });
+
+  async function download(href) {
+    const res = await fetch(href, { headers: headers() });
+    if (!res.ok) return alert('Export failed: HTTP ' + res.status);
+    const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'debugbar.json';
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    a.click(); URL.revokeObjectURL(url);
+  }
+
+  function copyCurl(r) {
+    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    const host = (r.request.headers || {}).host || location.host;
+    const parts = [`curl -X ${r.method} ${q('http://' + host + r.uri)}`];
+    for (const [k, v] of Object.entries(r.request.headers || {})) {
+      if (v === '[REDACTED]' || ['host', 'content-length'].includes(k)) continue;
+      parts.push(`-H ${q(k + ': ' + v)}`);
+    }
+    if (r.request.body?.text) parts.push(`--data-raw ${q(r.request.body.text)}`);
+    navigator.clipboard.writeText(parts.join(' \\\n  ')).then(() => alert('Copied. Redacted headers were left out.'));
+  }
+
+  async function explain(btn, index) {
+    btn.disabled = true;
+    const out = btn.parentElement.querySelector('.plan');
+    try {
+      const res = await api(`/requests/${encodeURIComponent(selected)}/explain`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: index }),
+      });
+      out.innerHTML = `<pre>${esc(res.plan)}</pre>`;
+    } catch (e) { out.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    btn.disabled = false;
+  }
+
+  function detailOf(e) { return e.detail || {}; }
+
+  function pane(key, r) {
+    const ev = r.events || [];
+    switch (key) {
+      case 'overview': {
+        const s = r.summary || {};
+        let html = '';
+        if (r.panic) html += `<div class="wbox err"><b>Panic:</b> ${esc(r.panic.message)}<div class="muted mono">${esc(r.panic.location || '')}</div>${r.panic.backtrace ? `<details><summary>Backtrace</summary><pre>${esc(r.panic.backtrace)}</pre></details>` : ''}</div>`;
+        html += (r.warnings || []).filter((w) => w.kind !== 'panic').map((w) => `<div class="wbox ${w.kind === 'server_error' ? 'err' : ''}"><b>${esc(w.kind.replace(/_/g, ' '))}</b> — ${esc(w.message)}${w.sql ? `<pre>${esc(w.sql)}</pre>` : ''}</div>`).join('');
+        html += `<h3>Summary</h3><div class="kv">
+          <div>Duration</div><div>${ms(r.duration_ms)}</div>
+          <div>Queries</div><div>${s.sql_count} (${ms(s.sql_ms)})${s.slow_queries ? ` · <span class="warn">${s.slow_queries} slow</span>` : ''}</div>
+          <div>Outgoing HTTP</div><div>${s.http_count} (${ms(s.http_ms)})</div>
+          <div>Log events</div><div>${s.log_count}</div>
+          <div>Spans / timers</div><div>${s.span_count} / ${s.timer_count}</div>
+          <div>Errors</div><div class="${s.error_count ? 'err' : ''}">${s.error_count}</div>
+          <div>Client</div><div>${esc(r.remote_addr || '–')}</div>
+          <div>HTTP version</div><div>${esc(r.http_version)}</div>
+          ${r.memory ? `<div>Allocations</div><div>${r.memory.allocations.toLocaleString()} · ${bytes(r.memory.allocated_bytes)} allocated · net ${bytes(r.memory.net_bytes)} <span class="muted">(process-wide)</span></div>` : ''}
+          ${r.dropped_events ? `<div>Dropped events</div><div class="warn">${r.dropped_events}</div>` : ''}
+        </div>`;
+        return html;
+      }
+      case 'timeline': {
+        const total = Math.max(r.duration_ms, 0.001);
+        const rows = ev.filter((e) => e.duration_ms != null).sort((a, b) => a.at_ms - b.at_ms).map((e) => {
+          const left = Math.min(100, (e.at_ms / total) * 100);
+          const width = Math.max(0.3, Math.min(100 - left, (e.duration_ms / total) * 100));
+          return `<tr><td class="muted">${esc(e.kind)}</td><td>${esc(e.label.slice(0, 200))}</td><td>${ms(e.at_ms)}</td><td>${ms(e.duration_ms)}</td>
+            <td style="width:38%"><div class="lane"><div class="seg k-${esc(e.kind)}" style="left:${left}%;width:${width}%"></div></div></td></tr>`;
+        }).join('');
+        return rows ? `<table><thead><tr><th>Kind</th><th>Label</th><th>Start</th><th>Duration</th><th>Waterfall</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No timed events.</div>';
+      }
+      case 'sql': {
+        const rows = ev.map((e, i) => [e, i]).filter(([e]) => e.kind.startsWith('sql')).map(([e, i]) => {
+          const d = detailOf(e);
+          const cls = e.kind === 'sql_error' ? 'err' : d.slow ? 'warn' : '';
+          return `<tr><td class="${cls}">${ms(e.duration_ms)}</td><td><pre>${esc(d.statement || e.label)}</pre>${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}
+            <div><button data-explain="${i}">EXPLAIN</button><div class="plan"></div></div></td>
+            <td class="muted">${d.rows_returned ?? d.rows_affected ?? ''}</td><td class="muted">${esc(d.source || '')}</td></tr>`;
+        }).join('');
+        return rows ? `<table><thead><tr><th>Time</th><th>Statement</th><th>Rows</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No queries. Install DebugLayer to capture SQLx statements automatically.</div>';
+      }
+      case 'logs': {
+        const rows = ev.filter((e) => e.kind === 'log' || e.kind === 'span').map((e) => {
+          const d = detailOf(e);
+          const lvl = d.level || '';
+          const cls = lvl === 'ERROR' ? 'err' : lvl === 'WARN' ? 'warn' : 'muted';
+          const fields = d.fields && Object.keys(d.fields).length ? `<div class="muted mono">${esc(JSON.stringify(d.fields))}</div>` : '';
+          return `<tr><td class="muted">${ms(e.at_ms)}</td><td class="${cls}">${e.kind === 'span' ? 'SPAN' : esc(lvl)}</td><td class="muted mono">${esc(d.target || '')}</td>
+            <td><pre>${esc(e.label)}</pre>${fields}</td><td class="muted">${e.kind === 'span' ? ms(e.duration_ms) : ''}</td></tr>`;
+        }).join('');
+        return rows ? `<table><thead><tr><th>At</th><th>Level</th><th>Target</th><th>Message</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No log events or spans.</div>';
+      }
+      case 'http': {
+        const rows = ev.filter((e) => e.kind.startsWith('http')).map((e) => {
+          const d = detailOf(e);
+          return `<tr><td class="${sc(e.status || 500)}">${e.status ?? 'ERR'}</td><td>${esc(e.label)}<div class="muted mono">${esc(d.method || '')} ${esc(d.url || '')}</div>${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}</td><td>${ms(e.duration_ms)}</td></tr>`;
+        }).join('');
+        return rows ? `<table><thead><tr><th>Status</th><th>Call</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No outgoing HTTP calls.</div>';
+      }
+      case 'request': return message(r.request, Object.keys(r.query || {}).length ? `<h3>Query</h3><pre>${esc(JSON.stringify(r.query, null, 2))}</pre>` : '');
+      case 'response': return message(r.response, '');
+      case 'browser': {
+        const rows = (r.browser_events || []).map((e) => `<tr><td class="muted">${ms(e.at_ms)}</td><td class="${e.kind.includes('error') ? 'err' : ''}">${esc(e.kind)}</td><td>${esc(e.label)}</td><td>${e.duration_ms != null ? ms(e.duration_ms) : ''}</td><td class="muted mono">${e.detail ? esc(JSON.stringify(e.detail)) : ''}</td></tr>`).join('');
+        return rows ? `<table><thead><tr><th>At</th><th>Kind</th><th>Label</th><th>Time</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No browser events. They are sent by the injected toolbar.</div>';
+      }
+      case 'raw': return `<pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
+      default: return '';
+    }
+  }
+
+  function message(m, extra) {
+    const rows = Object.entries(m.headers || {}).map(([k, v]) => `<tr><td class="muted mono">${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join('');
+    const b = m.body;
+    const body = !b ? '<div class="muted">No body.</div>'
+      : b.text != null ? `<div class="muted">${esc(b.content_type || '')} · ${bytes(b.size)}${b.truncated ? ' · truncated' : ''}${b.note ? ' · ' + esc(b.note) : ''}</div><pre>${esc(b.text)}</pre>`
+      : `<div class="muted">${esc(b.note || 'Not captured')} · ${esc(b.content_type || '')} · ${bytes(b.size)}</div>`;
+    return `${extra}<h3>Headers</h3><table><tbody>${rows}</tbody></table><h3>Body</h3>${body}`;
+  }
+
+  // --------------------------------------------------------------- compare
+  $('#compareBtn').addEventListener('click', async () => {
+    const [a, b] = await Promise.all([...picked].map(load));
+    const sa = a.summary, sb = b.summary;
+    const row = (label, x, y, fmt = (v) => v) => {
+      const d = typeof x === 'number' && typeof y === 'number' ? y - x : null;
+      const cls = d > 0 ? 'diff-up' : d < 0 ? 'diff-down' : 'muted';
+      return `<tr><td>${label}</td><td>${fmt(x)}</td><td>${fmt(y)}</td><td class="${cls}">${d == null ? '' : (d > 0 ? '+' : '') + fmt(d)}</td></tr>`;
+    };
+    const shapes = (r) => {
+      const m = new Map();
+      for (const e of r.events) if (e.kind.startsWith('sql')) { const k = (e.detail?.statement || e.label).replace(/\s+/g, ' ').trim(); m.set(k, (m.get(k) || 0) + 1); }
+      return m;
+    };
+    const qa = shapes(a), qb = shapes(b);
+    const keys = [...new Set([...qa.keys(), ...qb.keys()])];
+    const sqlRows = keys.map((k) => row(`<code>${esc(k.slice(0, 120))}</code>`, qa.get(k) || 0, qb.get(k) || 0)).join('');
+    showModal(`<h2>Compare</h2>
+      <table class="cmp"><thead><tr><th></th><th>A · ${esc(a.method)} ${esc(a.path)}</th><th>B · ${esc(b.method)} ${esc(b.path)}</th><th>Δ</th></tr></thead><tbody>
+        ${row('Status', a.status, b.status, String)}
+        ${row('Duration', a.duration_ms, b.duration_ms, ms)}
+        ${row('Queries', sa.sql_count, sb.sql_count)}
+        ${row('Query time', sa.sql_ms, sb.sql_ms, ms)}
+        ${row('HTTP calls', sa.http_count, sb.http_count)}
+        ${row('Log events', sa.log_count, sb.log_count)}
+        ${row('Errors', sa.error_count, sb.error_count)}
+        ${row('Warnings', a.warnings.length, b.warnings.length)}
+        ${a.memory && b.memory ? row('Allocated', a.memory.allocated_bytes, b.memory.allocated_bytes, bytes) : ''}
+      </tbody></table>
+      ${sqlRows ? `<h3>Statements (count)</h3><table class="cmp"><tbody>${sqlRows}</tbody></table>` : ''}
+      <p><button data-close>Close</button></p>`);
+  });
+
+  // ------------------------------------------------------------------ misc
+  function showModal(html) { $('#modalBox').innerHTML = html; $('#modal').classList.add('open'); }
+  $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) $('#modal').classList.remove('open'); });
+
+  $('#infoBtn').addEventListener('click', async () => {
+    try {
+      const i = await api('/info');
+      const kv = (o) => Object.entries(o).map(([k, v]) => `<div>${esc(k)}</div><div class="mono">${esc(typeof v === 'object' && v !== null ? JSON.stringify(v) : v)}</div>`).join('');
+      showModal(`<h2>Process</h2><div class="kv">${kv(i)}</div><p><button data-close>Close</button></p>`);
+    } catch (e) { alert(e.message); }
+  });
+  $('#tokenBtn').addEventListener('click', askToken);
+  $('#tokenBtn').hidden = !tokenRequired;
+  $('#clearBtn').addEventListener('click', async () => {
+    if (!confirm('Delete every captured request?')) return;
+    await api('/requests', { method: 'DELETE' });
+    picked.clear(); cache.clear(); selected = null;
+    $('#detail').innerHTML = '<div class="empty">Select a request to inspect it.</div>';
+    refresh();
+  });
+
+  // Server-sent events read through fetch so the Authorization header can be sent.
+  async function startStream() {
+    if (stream) stream.abort();
+    if (!$('#live').checked) { $('#liveDot').classList.remove('on'); return; }
+    stream = new AbortController();
+    try {
+      const res = await fetch(base + '/stream', { headers: headers(), signal: stream.signal });
+      if (!res.ok || !res.body) throw new Error();
+      $('#liveDot').classList.add('on');
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          if (/^event: request$/m.test(chunk)) { clearTimeout(startStream.t); startStream.t = setTimeout(refresh, 150); }
+        }
+      }
+    } catch { /* aborted or failed */ }
+    $('#liveDot').classList.remove('on');
+    if ($('#live').checked && !stream.signal.aborted) setTimeout(startStream, 3000);
+  }
+  $('#live').addEventListener('change', startStream);
+
+  setInterval(renderList, 30000); // keep "x ago" fresh
+  if (tokenRequired && !token) askToken(); else { refresh(); startStream(); }
+  const initial = new URLSearchParams(location.search).get('id');
+  if (initial) open(initial);
+})();
+</script>
+</body>
+</html>

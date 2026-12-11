@@ -6,7 +6,7 @@ use crate::{
     record::{RecordSummary, RequestRecord},
     storage::Storage,
 };
-use axum::{http::Method, http::StatusCode, Router};
+use axum::{Router, http::Method, http::StatusCode};
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::Deserialize;

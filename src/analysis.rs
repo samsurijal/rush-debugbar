@@ -5,7 +5,7 @@ use crate::{
     config::DebugConfig,
     record::{RequestRecord, Summary, Warning},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// Thresholds used by [`analyze`].
@@ -95,7 +95,7 @@ pub fn analyze(record: &mut RequestRecord, cfg: &AnalysisConfig) {
             cfg.n_plus_one_threshold > 1 && *count >= cfg.n_plus_one_threshold
         })
         .collect();
-    patterns.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then_with(|| a.0.cmp(&b.0)));
+    patterns.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
     for (shape, (count, _)) in &patterns {
         warnings.push(Warning {
             kind: "n_plus_one".into(),

@@ -27,6 +27,8 @@ It is inspired by PHP's Laravel Debugbar, but built for Rust: it hooks into `tra
 
 ## Installation
 
+Requires Rust 1.85 or later (edition 2024).
+
 ```toml
 [dependencies]
 rust-debugbar = { git = "https://github.com/samsurijal/rush-debugbar", tag = "v0.2.0" }
@@ -220,3 +222,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Author
 
 Maintained by [Sam Rijal](https://github.com/samsurijal).
+
+## License
+
+Released under the [MIT License](LICENSE).

@@ -6,6 +6,6 @@ pub use crate::{
     middleware::capture,
     record::{DebugEvent, RequestRecord},
     redact::redact_headers,
-    routes::{routes, BrowserEvent},
+    routes::{BrowserEvent, routes},
     state::DebugState,
 };

@@ -5,17 +5,17 @@
 //! on `/api/users` are recorded by hand to show the N+1 detector.
 
 use axum::{
+    Json, Router,
     extract::Extension,
     http::StatusCode,
     response::Html,
     routing::{get, post},
-    Json, Router,
 };
-use rust_debugbar::{alloc::CountingAllocator, measure, DebugContext, DebugLayer, DebugState};
-use serde_json::{json, Value};
+use rust_debugbar::{DebugContext, DebugLayer, DebugState, alloc::CountingAllocator, measure};
+use serde_json::{Value, json};
 use std::{net::SocketAddr, time::Duration};
 use tower_http::trace::TraceLayer;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter, Layer};
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator::system();

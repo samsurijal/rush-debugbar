@@ -11,8 +11,9 @@ use std::{
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
+        Mutex,
         atomic::{AtomicUsize, Ordering},
-        mpsc, Mutex,
+        mpsc,
     },
     thread,
 };

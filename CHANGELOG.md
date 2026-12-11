@@ -30,6 +30,9 @@ This release turns the 0.1 scaffold into a complete debug toolbar.
 
 ### Changed
 
+- The crate uses edition 2024 and requires Rust 1.85 or later.
+- Licensed under MIT.
+
 - `DEBUGBAR_ALLOWED_IPS` is now enforced and accepts CIDR networks. `X-Forwarded-For` is only trusted from `DEBUGBAR_TRUSTED_PROXIES`.
 - In development with no allowlist, the debug routes only accept loopback clients.
 - A configured token is now required in development too.

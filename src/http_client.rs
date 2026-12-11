@@ -1,7 +1,7 @@
 //! Instrumented `reqwest` client (feature `reqwest`).
 
 use crate::{
-    context::{current, DebugContext},
+    context::{DebugContext, current},
     redact,
 };
 use reqwest::{Client, Method, RequestBuilder, Response, Url};

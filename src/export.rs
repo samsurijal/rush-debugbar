@@ -2,7 +2,7 @@
 
 use crate::record::{HttpMessage, RequestRecord};
 use axum::http::StatusCode;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn header_list(message: &HttpMessage) -> Vec<Value> {
     message

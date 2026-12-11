@@ -14,26 +14,26 @@
 //! | GET | `/info` | Process and runtime details |
 
 use crate::{
-    access::{self, key_ok, token_ok, unauthorized, ID_HEADER},
+    access::{self, ID_HEADER, key_ok, token_ok, unauthorized},
     alloc, export,
     record::DebugEvent,
     state::{DebugState, RecordFilter},
 };
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware,
     response::{
-        sse::{Event, KeepAlive, Sse},
         Html, IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
-    Json, Router,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::convert::Infallible;
-use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 
 const DASHBOARD: &str = include_str!("../web/index.html");
 const TOOLBAR: &str = include_str!("../web/toolbar.js");

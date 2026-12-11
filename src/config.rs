@@ -20,7 +20,9 @@ pub enum ConfigError {
     MissingAllowlist,
     #[error("invalid IP address or network `{0}`")]
     InvalidNetwork(String),
-    #[error("the base path must start with `/`, must not end with `/`, and may only contain letters, digits, `/`, `_` and `-`")]
+    #[error(
+        "the base path must start with `/`, must not end with `/`, and may only contain letters, digits, `/`, `_` and `-`"
+    )]
     InvalidBasePath,
     #[error("invalid value for {name}: {reason}")]
     InvalidValue {

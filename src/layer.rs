@@ -17,17 +17,18 @@
 //! ```
 
 use crate::{
-    context::{current, DebugContext},
+    context::{DebugContext, current},
     record::DebugEvent,
     redact,
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::{fmt, time::Instant};
 use tracing::{
+    Event, Level, Metadata, Subscriber,
     field::{Field, Visit},
-    span, Event, Level, Metadata, Subscriber,
+    span,
 };
-use tracing_subscriber::{layer::Context, registry::LookupSpan, Layer};
+use tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
 
 const MAX_LABEL: usize = 2000;
 const SQLX_TARGET: &str = "sqlx::query";

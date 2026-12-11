@@ -3,7 +3,7 @@
 use crate::{
     access::{self, ID_HEADER, KEY_HEADER},
     alloc,
-    analysis::{analyze, AnalysisConfig},
+    analysis::{AnalysisConfig, analyze},
     context::DebugContext,
     panic,
     record::{BodyCapture, DebugEvent, HttpMessage, MemoryDelta, PanicInfo, RequestRecord},
@@ -11,9 +11,9 @@ use crate::{
     state::DebugState,
 };
 use axum::{
-    body::{to_bytes, Body},
+    body::{Body, to_bytes},
     extract::{MatchedPath, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };

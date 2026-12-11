@@ -45,7 +45,7 @@ pub mod http_client;
 pub mod sql;
 
 pub use config::{ConfigError, DebugConfig, DebugConfigBuilder};
-pub use context::{current, DebugContext, Timer};
+pub use context::{DebugContext, Timer, current};
 pub use layer::DebugLayer;
 pub use middleware::capture;
 pub use record::{DebugEvent, RecordSummary, RequestRecord, Warning};

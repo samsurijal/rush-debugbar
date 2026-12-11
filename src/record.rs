@@ -96,6 +96,9 @@ pub struct Warning {
 #[serde(default)]
 pub struct RequestRecord {
     pub id: String,
+    /// `http` for requests, `operation` for work recorded with
+    /// [`DebugState::record`](crate::DebugState::record). Empty in 0.2 data.
+    pub kind: String,
     pub method: String,
     pub path: String,
     /// Path and query string.
@@ -127,6 +130,7 @@ pub struct RequestRecord {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct RecordSummary {
     pub id: String,
+    pub kind: String,
     pub method: String,
     pub path: String,
     pub route: Option<String>,
@@ -144,6 +148,11 @@ impl From<&RequestRecord> for RecordSummary {
     fn from(r: &RequestRecord) -> Self {
         Self {
             id: r.id.clone(),
+            kind: if r.kind.is_empty() {
+                "http".into()
+            } else {
+                r.kind.clone()
+            },
             method: r.method.clone(),
             path: r.path.clone(),
             route: r.route.clone(),

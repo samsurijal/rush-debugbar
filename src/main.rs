@@ -3,6 +3,13 @@
 //! `cargo run`, then open http://127.0.0.1:3000/ and the dashboard at
 //! http://127.0.0.1:3000/__debugbar. The demo has no database: the queries
 //! on `/api/users` are recorded by hand to show the N+1 detector.
+//!
+//! With a PostgreSQL server, `/api/db` runs real queries against the system
+//! catalog (no schema needed) and the EXPLAIN button works:
+//!
+//! ```text
+//! DATABASE_URL=postgres://user:pass@localhost/postgres cargo run --features sqlx
+//! ```
 
 use axum::{
     Json, Router,
@@ -36,8 +43,9 @@ show up in its request picker. The full history is at <a href="/__debugbar">/__d
   <button onclick="fetch('/api/fail')">Server error</button>
   <button onclick="fetch('/api/panic')">Panic</button>
   <button onclick="undefinedFunction()">JavaScript error</button>
+  <button onclick="fetch('/api/db')">Real queries (needs --features sqlx and DATABASE_URL)</button>
 </p>
-<p>Everything here is simulated; no database is needed.</p>
+<p>Everything except the last button is simulated; no database is needed.</p>
 </body>
 </html>"#;
 
@@ -93,6 +101,57 @@ async fn fail() -> (StatusCode, &'static str) {
     (StatusCode::BAD_GATEWAY, "upstream failed")
 }
 
+#[cfg(feature = "sqlx")]
+async fn db(
+    axum::extract::State(pool): axum::extract::State<Option<sqlx::PgPool>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    use sqlx::Row;
+
+    let Some(pool) = pool else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "set DATABASE_URL to use this endpoint".into(),
+        ));
+    };
+    let fail = |e: sqlx::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+
+    let tables: Vec<String> = sqlx::query(
+        "SELECT c.relname FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'pg_catalog' AND c.relkind = 'r' ORDER BY c.relname LIMIT 5",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(fail)?
+    .iter()
+    .map(|r| r.get(0))
+    .collect();
+
+    // One query per table on purpose: the debugbar flags it as N+1.
+    let mut out = Vec::new();
+    for table in &tables {
+        let columns: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_catalog.pg_attribute a \
+             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+             WHERE c.relname = $1 AND a.attnum > 0",
+        )
+        .bind(table)
+        .fetch_one(&pool)
+        .await
+        .map_err(fail)?;
+        out.push(json!({ "table": table, "columns": columns }));
+    }
+    Ok(Json(json!({ "tables": out })))
+}
+
+#[cfg(not(feature = "sqlx"))]
+async fn db() -> (StatusCode, &'static str) {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        "run the demo with --features sqlx and DATABASE_URL",
+    )
+}
+
 async fn panic_route() -> &'static str {
     let items: Vec<u32> = Vec::new();
     let first = items.first().copied();
@@ -110,13 +169,36 @@ async fn main() {
 
     let debugbar = DebugState::from_env().expect("invalid debugbar configuration");
 
+    #[cfg(feature = "sqlx")]
+    let pool = match std::env::var("DATABASE_URL") {
+        Ok(url) => match sqlx::postgres::PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&url)
+            .await
+        {
+            Ok(pool) => {
+                debugbar.set_explain_pool(pool.clone());
+                tracing::info!("connected to PostgreSQL; EXPLAIN is enabled");
+                Some(pool)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not connect to DATABASE_URL; /api/db is disabled");
+                None
+            }
+        },
+        Err(_) => None,
+    };
+
     let app = Router::new()
         .route("/", get(index))
         .route("/api/users", get(users))
         .route("/api/slow", get(slow))
         .route("/api/echo", post(echo))
         .route("/api/fail", get(fail))
-        .route("/api/panic", get(panic_route));
+        .route("/api/panic", get(panic_route))
+        .route("/api/db", get(db));
+    #[cfg(feature = "sqlx")]
+    let app = app.with_state(pool);
     let app = debugbar.attach(app).layer(TraceLayer::new_for_http());
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());

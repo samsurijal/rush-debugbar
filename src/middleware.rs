@@ -6,7 +6,7 @@ use crate::{
     analysis::{AnalysisConfig, analyze},
     context::DebugContext,
     panic,
-    record::{BodyCapture, DebugEvent, HttpMessage, MemoryDelta, PanicInfo, RequestRecord},
+    record::{BodyCapture, DebugEvent, HttpMessage, PanicInfo, RequestRecord},
     redact,
     state::DebugState,
 };
@@ -93,15 +93,7 @@ pub async fn capture(State(state): State<DebugState>, req: Request, next: Next) 
         detail: None,
     });
 
-    let memory = match (alloc_before, alloc::stats()) {
-        (Some(before), Some(after)) => Some(MemoryDelta {
-            allocations: after.allocations.saturating_sub(before.allocations),
-            allocated_bytes: after.allocated_bytes.saturating_sub(before.allocated_bytes),
-            net_bytes: after.current_bytes as i64 - before.current_bytes as i64,
-            peak_bytes: after.peak_bytes as u64,
-        }),
-        _ => None,
-    };
+    let memory = crate::operation::memory_delta(alloc_before);
 
     let (mut response, response_message) =
         process_response(response, &state, &id, &access_key).await;
@@ -117,6 +109,7 @@ pub async fn capture(State(state): State<DebugState>, req: Request, next: Next) 
 
     let mut record = RequestRecord {
         id,
+        kind: "http".into(),
         method,
         path,
         uri,

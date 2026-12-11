@@ -29,13 +29,16 @@ pub mod analysis;
 pub mod config;
 pub mod context;
 pub mod debugbar;
+pub mod explain;
 pub mod export;
 pub mod layer;
 pub mod middleware;
+pub mod operation;
 mod panic;
 pub mod record;
 pub mod redact;
 pub mod routes;
+pub mod server;
 pub mod state;
 mod storage;
 
@@ -48,7 +51,9 @@ pub use config::{ConfigError, DebugConfig, DebugConfigBuilder};
 pub use context::{DebugContext, Timer, current};
 pub use layer::DebugLayer;
 pub use middleware::capture;
+pub use operation::Operation;
 pub use record::{DebugEvent, RecordSummary, RequestRecord, Warning};
+pub use server::DashboardServer;
 pub use state::{DebugState, RecordFilter};
 
 /// Times an expression and records it on the current request's timeline.

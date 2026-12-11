@@ -356,56 +356,19 @@ async fn explain(
     run_explain(&state, statement).await
 }
 
-#[cfg_attr(not(feature = "sqlx"), allow(dead_code))]
-pub(crate) fn explainable(statement: &str) -> Option<String> {
-    let sql = statement.trim().trim_end_matches(';').trim();
-    let lower = sql.to_ascii_lowercase();
-    if sql.contains(';') || !(lower.starts_with("select") || lower.starts_with("with")) {
-        return None;
-    }
-    let generic = sql
-        .as_bytes()
-        .windows(2)
-        .any(|w| w[0] == b'$' && w[1].is_ascii_digit());
-    Some(if generic {
-        format!("EXPLAIN (GENERIC_PLAN) {sql}")
-    } else {
-        format!("EXPLAIN {sql}")
-    })
-}
-
 #[cfg(feature = "sqlx")]
 async fn run_explain(state: &DebugState, statement: &str) -> Response {
-    use sqlx::Row;
-
     let Some(pool) = state.explain_pool() else {
         return (StatusCode::NOT_IMPLEMENTED, "no EXPLAIN pool configured").into_response();
     };
-    let Some(query) = explainable(statement) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            "only single SELECT or WITH statements can be explained",
-        )
-            .into_response();
-    };
-    let result: Result<Vec<String>, sqlx::Error> = async {
-        let mut tx = pool.begin().await?;
-        sqlx::query("SET TRANSACTION READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("SET LOCAL statement_timeout = '5s'")
-            .execute(&mut *tx)
-            .await?;
-        let rows = sqlx::query(&query).fetch_all(&mut *tx).await?;
-        tx.rollback().await?;
-        rows.iter().map(|r| r.try_get::<String, _>(0)).collect()
+    if let Err(rejection) = crate::explain::plan(statement) {
+        return (StatusCode::BAD_REQUEST, rejection.to_string()).into_response();
     }
-    .await;
-    match result {
-        Ok(lines) => Json(json!({ "query": query, "plan": lines.join("\n") })).into_response(),
-        Err(e) => (
+    match crate::explain::run(&pool.connect_options(), statement).await {
+        Ok(output) => Json(output).into_response(),
+        Err(error) => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "error": e.to_string() })),
+            Json(json!({ "error": error })),
         )
             .into_response(),
     }
@@ -418,23 +381,4 @@ async fn run_explain(_: &DebugState, _: &str) -> Response {
         "EXPLAIN needs the `sqlx` feature and DebugState::set_explain_pool",
     )
         .into_response()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::explainable;
-
-    #[test]
-    fn explain_accepts_single_reads_only() {
-        assert_eq!(
-            explainable("SELECT * FROM users WHERE id = $1;").as_deref(),
-            Some("EXPLAIN (GENERIC_PLAN) SELECT * FROM users WHERE id = $1")
-        );
-        assert_eq!(
-            explainable(" with x as (select 1) select * from x").as_deref(),
-            Some("EXPLAIN with x as (select 1) select * from x")
-        );
-        assert!(explainable("DELETE FROM users").is_none());
-        assert!(explainable("SELECT 1; DROP TABLE users").is_none());
-    }
 }

@@ -154,6 +154,12 @@ impl DebugContext {
         CURRENT.scope(self.clone(), fut)
     }
 
+    /// Runs `f` with this context as the [`current`] one, for synchronous
+    /// code such as GUI event handlers.
+    pub fn scope_sync<R>(&self, f: impl FnOnce() -> R) -> R {
+        CURRENT.sync_scope(self.clone(), f)
+    }
+
     /// Copy of the events recorded so far.
     pub fn snapshot(&self) -> Vec<DebugEvent> {
         self.inner.events.lock().clone()

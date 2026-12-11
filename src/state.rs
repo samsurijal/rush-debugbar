@@ -46,6 +46,8 @@ struct Inner {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct RecordFilter {
+    /// `http` or `operation`.
+    pub kind: Option<String>,
     pub method: Option<String>,
     /// Exact code (`404`) or class (`5xx`).
     pub status: Option<String>,
@@ -59,6 +61,16 @@ pub struct RecordFilter {
 
 impl RecordFilter {
     pub fn matches(&self, r: &RequestRecord) -> bool {
+        if let Some(k) = self.kind.as_deref().filter(|k| !k.is_empty()) {
+            let kind = if r.kind.is_empty() {
+                "http"
+            } else {
+                r.kind.as_str()
+            };
+            if kind != k {
+                return false;
+            }
+        }
         if let Some(m) = self.method.as_deref().filter(|m| !m.is_empty()) {
             if !r.method.eq_ignore_ascii_case(m) {
                 return false;

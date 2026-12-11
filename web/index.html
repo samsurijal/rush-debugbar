@@ -83,6 +83,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
     </div>
     <form class="filters" id="filters">
       <select name="method"><option value="">Any method</option><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+      <select name="kind"><option value="">HTTP + operations</option><option value="http">HTTP only</option><option value="operation">Operations only</option></select>
       <select name="status"><option value="">Any status</option><option>2xx</option><option>3xx</option><option>4xx</option><option>5xx</option></select>
       <input type="text" name="path" placeholder="Path contains…">
       <input type="number" name="min_ms" placeholder="≥ ms" min="0">
@@ -165,7 +166,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
     $('#rows').innerHTML = records.map((r) => `
       <tr class="row ${r.id === selected ? 'sel' : ''}" data-id="${esc(r.id)}">
         <td><input type="checkbox" data-pick="${esc(r.id)}" ${picked.has(r.id) ? 'checked' : ''}></td>
-        <td><span class="mono">${esc(r.method)}</span> ${esc(r.path)}${r.route && r.route !== r.path ? ` <span class="muted mono">${esc(r.route)}</span>` : ''}
+        <td>${r.kind === 'operation' ? '<span class="pill">op</span> ' : ''}<span class="mono">${esc(r.method)}</span> ${esc(r.path)}${r.route && r.route !== r.path ? ` <span class="muted mono">${esc(r.route)}</span>` : ''}
           ${r.panicked ? '<span class="pill err">panic</span>' : ''}${r.warning_count ? ` <span class="pill warn">${r.warning_count} ⚠</span>` : ''}</td>
         <td class="${sc(r.status)}">${r.status}</td>
         <td>${ms(r.duration_ms)}</td>
@@ -270,7 +271,9 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
       const res = await api(`/requests/${encodeURIComponent(selected)}/explain`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: index }),
       });
-      out.innerHTML = `<pre>${esc(res.plan)}</pre>`;
+      const plan = esc(res.plan).replace(/^(.*Seq Scan.*)$/gm, '<span class="warn">$1</span>');
+      const note = res.mode === 'generic' ? 'Generic plan: parameters were not substituted.' : 'Plan for the statement as captured.';
+      out.innerHTML = `<div class="muted">${note} Sequential scans are highlighted.</div><pre>${plan}</pre>`;
     } catch (e) { out.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
     btn.disabled = false;
   }

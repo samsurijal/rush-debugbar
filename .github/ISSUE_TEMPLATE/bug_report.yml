@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a reproducible bug
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps or code sample. Remove credentials and personal data.
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version
+      placeholder: rustc --version
+  - type: input
+    id: axum
+    attributes:
+      label: Axum version
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Never include tokens, passwords, cookies, or production personal data.

@@ -1,12 +1,12 @@
 [package]
 name = "rust-debugbar"
-version = "0.2.0"
+version = "0.3.0"
 description = "Request inspection middleware, toolbar and dashboard for Axum applications"
 license = "MIT"
 authors = ["Sam Rijal"]
 repository = "https://github.com/samsurijal/rush-debugbar"
 readme = "README.md"
-keywords = ["axum", "debugbar", "profiler", "tracing", "debugging"]
+keywords = ["axum", "debugbar", "profiler", "tracing", "desktop"]
 categories = ["development-tools::debugging", "web-programming::http-server"]
 edition = "2024"
 rust-version = "1.85"

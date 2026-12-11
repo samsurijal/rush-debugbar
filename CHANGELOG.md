@@ -4,6 +4,27 @@ Notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-12
+
+This release takes the debugbar beyond web servers, and makes EXPLAIN work on the PostgreSQL versions people actually run.
+
+### Added
+
+- Operations, which capture work that is not an HTTP request: desktop, mobile, CLI and background jobs. `DebugState::record` and `record_result` cover async work, `record_sync` covers synchronous code such as GUI handlers, and `begin` returns an `Operation` for callback-style code. Operations get the same timeline, warnings and panic details as requests.
+- Standalone dashboard server. `DebugState::spawn_dashboard` runs on its own thread and runtime, so it also works in apps without Tokio. `DebugState::serve` runs inside an existing runtime.
+- `DebugContext::scope_sync`, which makes `current()` available in synchronous code.
+- `kind` field on records (`http` or `operation`), with a filter in the API and the dashboard.
+- `explain` module. `explain::plan` shows the SQL that will be sent, and `explain::run` runs EXPLAIN outside the dashboard.
+- The demo can run real queries against PostgreSQL (`--features sqlx` with `DATABASE_URL`) to try EXPLAIN.
+- `examples/desktop.rs`, which uses the debugbar without a web server.
+
+### Changed
+
+- EXPLAIN for parameterized statements now uses `PREPARE` with `plan_cache_mode = force_generic_plan`, so it works on PostgreSQL 12 and later instead of requiring 16.
+- EXPLAIN runs on a dedicated connection that is closed afterwards, so pool connections and the SQLx statement cache are never affected.
+- EXPLAIN also accepts `TABLE` and `VALUES` statements, and statements that start with comments or a parenthesis.
+- The dashboard highlights sequential scans in plans and says whether a plan is generic.
+
 ## [0.2.0] - 2026-12-12
 
 This release turns the 0.1 scaffold into a complete debug toolbar.
@@ -57,4 +78,5 @@ This release turns the 0.1 scaffold into a complete debug toolbar.
 - Explicit SQLx timing helper and Reqwest wrapper.
 - Initial browser instrumentation scaffold.
 
+[0.3.0]: https://github.com/samsurijal/rush-debugbar/releases/tag/v0.3.0
 [0.2.0]: https://github.com/samsurijal/rush-debugbar/releases/tag/v0.2.0

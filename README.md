@@ -1,10 +1,10 @@
 # Rust Debugbar
 
-A debug toolbar and request inspector for [Axum](https://github.com/tokio-rs/axum) applications.
+A debug toolbar and request inspector for Rust: [Axum](https://github.com/tokio-rs/axum) web apps, plus desktop, mobile, CLI and background-job code.
 
 Every request gets a timeline of its logs, `tracing` spans, SQL statements, outgoing HTTP calls and custom timers. Problems are flagged as they happen: N+1 queries, duplicated statements, slow queries, slow requests, server errors and panics. In development, a toolbar is injected at the bottom of each HTML page, and a dashboard keeps the recent history.
 
-It is inspired by PHP's Laravel Debugbar, but built for Rust: it hooks into `tracing`, so most data is collected without changing handler code.
+It is inspired by PHP's Laravel Debugbar, but built for Rust: it hooks into `tracing`, so most data is collected without changing handler code. Outside the web, the same timeline is recorded per *operation* (a button click, a sync run, a job), and the dashboard runs on its own small server.
 
 ## Features
 
@@ -15,8 +15,9 @@ It is inspired by PHP's Laravel Debugbar, but built for Rust: it hooks into `tra
   - JSON and HAR export, and "Copy as cURL"
   - side-by-side comparison of two requests
   - process info (uptime, Tokio workers and tasks, allocator counters)
+- **Non-web applications.** `record`, `record_sync` and `begin` capture operations in desktop (Tauri, egui, iced, Slint), mobile, CLI and worker code. `spawn_dashboard` serves the dashboard without needing a Tokio runtime in the app.
 - **`tracing` integration.** `DebugLayer` attaches events and spans to the request that produced them. SQLx statements are recognized automatically, with no wrapping needed.
-- **Query analysis.** Flags N+1 patterns (statements normalized to their shape), exact duplicates and slow queries. With the `sqlx` feature, it can run `EXPLAIN` from the dashboard in development, inside a read-only transaction.
+- **Query analysis.** Flags N+1 patterns (statements normalized to their shape), exact duplicates and slow queries. With the `sqlx` feature, the dashboard can run `EXPLAIN` in development, on PostgreSQL 12 or later, including for parameterized statements.
 - **Request and response capture.** Headers, query string and textual bodies, with credentials and sensitive fields redacted before anything is stored.
 - **Panic capture.** A panicking handler returns a 500 response, and its message, location and backtrace are recorded.
 - **Timers.** `ctx.measure(..)`, `ctx.timer(..)` and the `measure!` macro.
@@ -31,7 +32,7 @@ Requires Rust 1.85 or later (edition 2024).
 
 ```toml
 [dependencies]
-rust-debugbar = { git = "https://github.com/samsurijal/rush-debugbar", tag = "v0.2.0" }
+rust-debugbar = { git = "https://github.com/samsurijal/rush-debugbar", tag = "v0.3.0" }
 # Optional integrations:
 # rust-debugbar = { ..., features = ["sqlx", "reqwest"] }
 ```
@@ -85,6 +86,16 @@ cargo run
 
 Open <http://127.0.0.1:3000/>. Its buttons trigger an N+1 pattern, a slow request, a redacted POST body, a server error, a panic and a JavaScript error.
 
+To try EXPLAIN on real queries, point the demo at any PostgreSQL 12+ server. It only reads the system catalog:
+
+```bash
+DATABASE_URL=postgres://user:pass@localhost/postgres cargo run --features sqlx
+```
+
+Then click **Real queries** and open the request's Queries tab.
+
+For a non-web example, run `cargo run --example desktop`.
+
 ## Recording data from handlers
 
 Most data arrives through `tracing`. For anything else, use the request context:
@@ -108,13 +119,24 @@ async fn handler(Extension(ctx): Extension<DebugContext>) -> String {
 
 ### SQLx
 
-With `DebugLayer` installed, SQLx statements are captured from the `sqlx::query` target, including duration and row counts. Bind values are never recorded. To enable the EXPLAIN button (development only):
+With `DebugLayer` installed, SQLx statements are captured from the `sqlx::query` target, including duration and row counts. Bind values are never recorded.
 
-```rust
-debugbar.set_explain_pool(pool.clone());
-```
+To enable the EXPLAIN button, all three of these must be true:
 
-Only statements already present in the history can be explained. They must be single `SELECT` or `WITH` statements, and they run inside a read-only transaction with a 5-second timeout. Parameterized statements use `EXPLAIN (GENERIC_PLAN)`, which requires PostgreSQL 16 or later.
+1. The `sqlx` feature is on: `rust-debugbar = { ..., features = ["sqlx"] }`.
+2. The pool is registered: `debugbar.set_explain_pool(pool.clone());`.
+3. `APP_ENV` is `development`.
+
+When any of them is missing, the dashboard hides the button and says what is needed.
+
+How it runs:
+
+- Only statements already present in the history can be explained, and only single `SELECT`, `WITH`, `TABLE` or `VALUES` statements.
+- Each EXPLAIN opens its own connection (same settings as the pool), starts a read-only transaction with a 5-second timeout, and closes the connection afterwards. Application connections and the SQLx statement cache are never touched.
+- Statements with `$1`, `$2`, ... parameters are prepared and planned with `plan_cache_mode = force_generic_plan`. That gives the generic plan without parameter values, on PostgreSQL 12 or later.
+- Nothing is executed: plain `EXPLAIN`, never `EXPLAIN ANALYZE`. Sequential scans are highlighted in the result.
+
+`rust_debugbar::explain::run(&options, sql)` is also available directly, e.g. from a test or a CLI tool.
 
 ### Reqwest
 
@@ -137,6 +159,54 @@ static GLOBAL: CountingAllocator = CountingAllocator::system();
 ```
 
 The counters are process-wide, so a request's figures include work done by concurrent requests.
+
+## Desktop, mobile and other non-web apps
+
+Without HTTP requests there is nothing for the middleware to capture, so the unit of work becomes an **operation**. Each operation gets the same record as a request: a timeline, `tracing` events and spans, SQLx statements, timers, warnings, and panic details. Operations appear in the dashboard with an `op` badge and can be filtered.
+
+```rust
+use rust_debugbar::{DebugConfig, DebugLayer, DebugState};
+
+let debugbar = DebugState::new(DebugConfig {
+    inject_toolbar: false, // no HTML pages to inject into
+    ..DebugConfig::default()
+})?;
+
+// Dashboard on its own thread and runtime; works in apps without Tokio.
+let dashboard = debugbar.spawn_dashboard("127.0.0.1:9900")?;
+println!("{}", dashboard.url());
+
+// Async work
+let contacts = debugbar.record("sync contacts", sync_contacts()).await;
+
+// Errors mark the operation as failed (status 500)
+let saved = debugbar.record_result("upload", upload(file)).await?;
+
+// Synchronous code, e.g. a GUI event handler or a frame
+let ok = debugbar.record_sync("click: save", || save(&doc));
+
+// Callback-style code
+let mut op = debugbar.begin("import photos").category("JOB");
+op.context().log("warn", "3 files skipped");
+op.finish(); // or just drop it
+```
+
+Inside `record`, `record_result` and `record_sync`, `rust_debugbar::current()` and `measure!` work as they do in a request handler. Panics are recorded and then passed on to the caller unchanged. Inside an async app, `debugbar.serve("127.0.0.1:9900").await` runs the dashboard in the existing runtime instead of on a new thread.
+
+Platform notes:
+
+- **Tauri (desktop and mobile).** Wrap commands with `record`. Keep the `DebugState` in Tauri's managed state:
+  ```rust
+  #[tauri::command]
+  async fn load_invoices(debug: tauri::State<'_, DebugState>) -> Result<Vec<Invoice>, String> {
+      debug.record_result("load_invoices", repo::invoices()).await
+  }
+  ```
+- **egui, iced, Slint.** Wrap event handlers or expensive frames in `record_sync`. The dashboard opens in a regular browser while the app runs.
+- **iOS and Android (Rust core through UniFFI or similar).** Bind the dashboard to `0.0.0.0` and reach it from your laptop on the same network. Set `allowed_ips` to your laptop's address and a `token`, because an empty allowlist only accepts loopback clients. Only do this on development builds.
+- **CLI tools and workers.** Wrap each job or command in `record`. Use `DEBUGBAR_STORAGE_PATH` to keep the history after the process exits.
+
+A runnable example: `cargo run --example desktop`.
 
 ## Configuration
 
@@ -191,6 +261,11 @@ All paths are relative to `DEBUGBAR_PATH`. Data endpoints require the bearer tok
 | Production | Keep disabled. |
 
 See [SECURITY.md](SECURITY.md) before enabling it anywhere other than a developer machine.
+
+## Upgrading from 0.2
+
+- Records have a new `kind` field (`http` or `operation`), and the list endpoint accepts `kind=`. Stored 0.2 history still loads; it is treated as `http`.
+- EXPLAIN no longer needs PostgreSQL 16 for parameterized statements. It now opens a dedicated connection per run instead of borrowing one from the pool.
 
 ## Upgrading from 0.1
 

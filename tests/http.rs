@@ -1,17 +1,17 @@
 use axum::{
+    Json, Router,
     body::Body,
     extract::ConnectInfo,
-    http::{header, Request, StatusCode},
+    http::{Request, StatusCode, header},
     response::Html,
     routing::{get, post},
-    Json, Router,
 };
 use http_body_util::BodyExt;
 use rust_debugbar::{
-    debugbar::{capture, DebugConfig, DebugState},
     DebugLayer, RequestRecord,
+    debugbar::{DebugConfig, DebugState, capture},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use tower::ServiceExt;
 use tracing_subscriber::layer::SubscriberExt;
@@ -181,10 +181,11 @@ async fn tracing_layer_attaches_logs_and_spans() {
     assert_eq!(logs[0].label, "loaded user");
     assert_eq!(logs[0].detail.as_ref().unwrap()["fields"]["user"], "ada");
     assert_eq!(logs[0].detail.as_ref().unwrap()["span"], "load");
-    assert!(r
-        .events
-        .iter()
-        .any(|e| e.kind == "span" && e.label == "load"));
+    assert!(
+        r.events
+            .iter()
+            .any(|e| e.kind == "span" && e.label == "load")
+    );
     assert_eq!(r.summary.error_count, 1);
 }
 
@@ -414,10 +415,12 @@ async fn exports_har_and_filters_list() {
         )))
         .await
         .unwrap();
-    assert!(response.headers()[header::CONTENT_DISPOSITION]
-        .to_str()
-        .unwrap()
-        .ends_with(".har\""));
+    assert!(
+        response.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .ends_with(".har\"")
+    );
     let har: Value = serde_json::from_str(&body_string(response).await).unwrap();
     let entry = &har["log"]["entries"][0];
     assert_eq!(entry["request"]["method"], "GET");

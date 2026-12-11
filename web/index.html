@@ -119,6 +119,8 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
   let tab = 'overview';
   const picked = new Set();
   let stream = null;
+  let explainAvailable = false;
+  const loadFeatures = () => api('/info').then((i) => { explainAvailable = !!i.features?.explain; }).catch(() => {});
 
   function headers(extra = {}) {
     const h = { ...extra };
@@ -138,7 +140,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
     if (t === null) return;
     token = t.trim();
     sessionStorage.setItem('debugbar-token', token);
-    refresh(); startStream();
+    loadFeatures(); refresh(); startStream();
   }
 
   // ------------------------------------------------------------------ list
@@ -312,10 +314,11 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
           const d = detailOf(e);
           const cls = e.kind === 'sql_error' ? 'err' : d.slow ? 'warn' : '';
           return `<tr><td class="${cls}">${ms(e.duration_ms)}</td><td><pre>${esc(d.statement || e.label)}</pre>${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}
-            <div><button data-explain="${i}">EXPLAIN</button><div class="plan"></div></div></td>
+            ${explainAvailable && e.kind === 'sql' ? `<div><button data-explain="${i}">EXPLAIN</button><div class="plan"></div></div>` : ''}</td>
             <td class="muted">${d.rows_returned ?? d.rows_affected ?? ''}</td><td class="muted">${esc(d.source || '')}</td></tr>`;
         }).join('');
-        return rows ? `<table><thead><tr><th>Time</th><th>Statement</th><th>Rows</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No queries. Install DebugLayer to capture SQLx statements automatically.</div>';
+        const hint = explainAvailable ? '' : `<p class="muted">EXPLAIN is off. Enable the <code>sqlx</code> feature and call <code>DebugState::set_explain_pool</code> (development only).</p>`;
+        return rows ? `${hint}<table><thead><tr><th>Time</th><th>Statement</th><th>Rows</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No queries. Install DebugLayer to capture SQLx statements automatically.</div>';
       }
       case 'logs': {
         const rows = ev.filter((e) => e.kind === 'log' || e.kind === 'span').map((e) => {
@@ -437,7 +440,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
   $('#live').addEventListener('change', startStream);
 
   setInterval(renderList, 30000); // keep "x ago" fresh
-  if (tokenRequired && !token) askToken(); else { refresh(); startStream(); }
+  if (tokenRequired && !token) askToken(); else { loadFeatures(); refresh(); startStream(); }
   const initial = new URLSearchParams(location.search).get('id');
   if (initial) open(initial);
 })();

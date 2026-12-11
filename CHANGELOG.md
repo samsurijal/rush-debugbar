@@ -43,6 +43,8 @@ This release turns the 0.1 scaffold into a complete debug toolbar.
 
 ### Fixed
 
+- The dashboard showed an EXPLAIN button that could only fail when EXPLAIN was not configured. It now appears only when the `sqlx` feature and an explain pool are present, with a hint otherwise.
+
 - Browser events sent to `/events` were accepted and then discarded.
 - `sql::count_users` replaced the original SQLx error with `sqlx::Error::Protocol`.
 - The dashboard could not send the bearer token, so it was unusable outside development.

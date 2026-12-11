@@ -15,7 +15,8 @@ Thanks for taking the time to contribute.
    cargo test --all-targets --all-features
    ```
 
-5. Update the documentation when configuration, public APIs, or collected fields change.
+5. Update the documentation when configuration, public APIs, or collected fields change, and add an entry to `CHANGELOG.md` under "Unreleased".
+6. Optional integrations belong behind a Cargo feature. Check that the crate still builds with `--no-default-features`.
 
 ## Pull requests
 

@@ -14,8 +14,8 @@
 use axum::{
     Json, Router,
     extract::Extension,
-    http::StatusCode,
-    response::Html,
+    http::{StatusCode, header},
+    response::{Html, IntoResponse},
     routing::{get, post},
 };
 use rust_debugbar::{DebugContext, DebugLayer, DebugState, alloc::CountingAllocator, measure};
@@ -30,28 +30,67 @@ static GLOBAL: CountingAllocator = CountingAllocator::system();
 const INDEX: &str = r#"<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Rust Debugbar demo</title>
-<style>body{font:15px system-ui;max-width:720px;margin:40px auto;padding:0 16px}button{margin:4px 6px 4px 0;padding:6px 12px}code{background:#eee;padding:1px 4px;border-radius:4px}</style>
+<link rel="stylesheet" href="/demo.css">
+<script src="/demo.js" defer></script>
 </head>
 <body>
 <h1>Rust Debugbar demo</h1>
 <p>The bar at the bottom of this page belongs to this request. Calls made by the buttons below
 show up in its request picker. The full history is at <a href="/__debugbar">/__debugbar</a>.</p>
 <p>
-  <button onclick="fetch('/api/users')">Users (N+1 example)</button>
-  <button onclick="fetch('/api/slow')">Slow request</button>
-  <button onclick="fetch('/api/echo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Ada',password:'secret'})})">POST with a password</button>
-  <button onclick="fetch('/api/fail')">Server error</button>
-  <button onclick="fetch('/api/panic')">Panic</button>
-  <button onclick="undefinedFunction()">JavaScript error</button>
-  <button onclick="fetch('/api/db')">Real queries (needs --features sqlx and DATABASE_URL)</button>
+  <button data-call="/api/users">Users (N+1 example)</button>
+  <button data-call="/api/slow">Slow request</button>
+  <button data-call="/api/echo" data-method="POST">POST with a password</button>
+  <button data-call="/api/fail">Server error</button>
+  <button data-call="/api/panic">Panic</button>
+  <button data-call="error">JavaScript error</button>
+  <button data-call="/api/db">Real queries (needs --features sqlx and DATABASE_URL)</button>
 </p>
 <p>Everything except the last button is simulated; no database is needed.</p>
+<p>The page is served with a strict Content-Security-Policy (no inline scripts or styles),
+which the toolbar works under.</p>
 </body>
 </html>"#;
 
-async fn index(Extension(ctx): Extension<DebugContext>) -> Html<&'static str> {
+const DEMO_CSS: &str = "body{font:15px system-ui;max-width:720px;margin:40px auto;padding:0 16px}\
+button{margin:4px 6px 4px 0;padding:6px 12px}\
+code{background:#eee;padding:1px 4px;border-radius:4px}";
+
+const DEMO_JS: &str = r#"document.addEventListener('click', (e) => {
+  const call = e.target.closest('[data-call]')?.dataset.call;
+  if (!call) return;
+  if (call === 'error') return undefinedFunction();
+  if (call === '/api/echo') {
+    fetch(call, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Ada', password: 'secret' }) });
+  } else {
+    fetch(call);
+  }
+});"#;
+
+/// The policy a locked-down app would send. The toolbar has to work with it.
+const DEMO_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'";
+
+async fn index(Extension(ctx): Extension<DebugContext>) -> impl IntoResponse {
     ctx.log("info", "rendering the demo page");
-    Html(INDEX)
+    ([(header::CONTENT_SECURITY_POLICY, DEMO_CSP)], Html(INDEX))
+}
+
+async fn demo_css() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        DEMO_CSS,
+    )
+}
+
+async fn demo_js() -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        DEMO_JS,
+    )
 }
 
 #[tracing::instrument]
@@ -191,6 +230,8 @@ async fn main() {
 
     let app = Router::new()
         .route("/", get(index))
+        .route("/demo.css", get(demo_css))
+        .route("/demo.js", get(demo_js))
         .route("/api/users", get(users))
         .route("/api/slow", get(slow))
         .route("/api/echo", post(echo))

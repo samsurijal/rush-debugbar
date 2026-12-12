@@ -95,20 +95,12 @@ pub async fn capture(State(state): State<DebugState>, req: Request, next: Next) 
 
     let memory = crate::operation::memory_delta(alloc_before);
 
-    let (mut response, response_message) =
-        process_response(response, &state, &id, &access_key).await;
-
-    if let Ok(v) = HeaderValue::from_str(&id) {
-        response.headers_mut().insert(ID_HEADER, v);
-    }
-    if !access_key.is_empty() {
-        if let Ok(v) = HeaderValue::from_str(&access_key) {
-            response.headers_mut().insert(KEY_HEADER, v);
-        }
-    }
-
+    // Everything the summary depends on (status, events, panic, duration)
+    // is known now, so the record is analysed before the body is touched.
+    // That lets the toolbar snippet carry the final summary and the bar can
+    // draw it on first paint, without waiting for a fetch.
     let mut record = RequestRecord {
-        id,
+        id: id.clone(),
         kind: "http".into(),
         method,
         path,
@@ -124,7 +116,6 @@ pub async fn capture(State(state): State<DebugState>, req: Request, next: Next) 
             headers: request_headers,
             body: request_body,
         },
-        response: response_message,
         events: ctx.snapshot(),
         dropped_events: ctx.dropped_events(),
         panic: panic_info,
@@ -133,6 +124,20 @@ pub async fn capture(State(state): State<DebugState>, req: Request, next: Next) 
         ..RequestRecord::default()
     };
     analyze(&mut record, &AnalysisConfig::from(config));
+
+    let snippet = toolbar_snippet(&config.base_path, &record);
+    let (mut response, response_message) = process_response(response, &state, &snippet).await;
+    record.response = response_message;
+
+    if let Ok(v) = HeaderValue::from_str(&id) {
+        response.headers_mut().insert(ID_HEADER, v);
+    }
+    if !record.access_key.is_empty() {
+        if let Ok(v) = HeaderValue::from_str(&record.access_key) {
+            response.headers_mut().insert(KEY_HEADER, v);
+        }
+    }
+
     state.push(record);
     response
 }
@@ -219,8 +224,7 @@ async fn capture_request_body(req: Request, state: &DebugState) -> (Request, Opt
 async fn process_response(
     response: Response,
     state: &DebugState,
-    id: &str,
-    access_key: &str,
+    snippet: &str,
 ) -> (Response, HttpMessage) {
     let config = &state.config;
     let headers = redact::redact_headers(response.headers());
@@ -276,9 +280,10 @@ async fn process_response(
         capture.then(|| redact::capture_body(&bytes, ct.as_deref(), config.max_body_bytes));
 
     let body = if inject {
-        match std::str::from_utf8(&bytes).ok().and_then(|html| {
-            inject_toolbar(html, &toolbar_snippet(&config.base_path, id, access_key))
-        }) {
+        match std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|html| inject_toolbar(html, snippet))
+        {
             Some(html) => {
                 parts.headers.remove(header::CONTENT_LENGTH);
                 Body::from(html)
@@ -298,11 +303,77 @@ async fn process_response(
     )
 }
 
-fn toolbar_snippet(base: &str, id: &str, key: &str) -> String {
-    // `base` is validated to a safe character set; `id` and `key` are UUIDs.
-    format!(
-        r#"<script src="{base}/assets/toolbar.js" data-debugbar-id="{id}" data-debugbar-key="{key}" data-debugbar-base="{base}" defer></script>"#
-    )
+/// The `<script>` tag injected into HTML pages.
+///
+/// Besides the record id and access key it carries the record summary, so
+/// the toolbar can draw its summary row before any fetch. Only data the
+/// bar shows anyway goes in here: status, method, route or path, timings
+/// and counts. Every value is escaped for a double-quoted attribute.
+fn toolbar_snippet(base: &str, record: &RequestRecord) -> String {
+    let s = &record.summary;
+    let severity = if record
+        .warnings
+        .iter()
+        .any(|w| w.kind == "panic" || w.kind == "server_error")
+    {
+        "err"
+    } else {
+        "warn"
+    };
+    let memory = record
+        .memory
+        .as_ref()
+        .map_or_else(String::new, |m| m.allocated_bytes.to_string());
+    let attrs: [(&str, String); 15] = [
+        ("id", record.id.clone()),
+        ("key", record.access_key.clone()),
+        ("base", base.to_owned()),
+        ("status", record.status.to_string()),
+        ("method", record.method.clone()),
+        (
+            "path",
+            record.route.clone().unwrap_or_else(|| record.path.clone()),
+        ),
+        ("duration", format!("{:.3}", record.duration_ms)),
+        ("sql", s.sql_count.to_string()),
+        ("sql-ms", format!("{:.3}", s.sql_ms)),
+        ("logs", s.log_count.to_string()),
+        ("http", s.http_count.to_string()),
+        ("warnings", record.warnings.len().to_string()),
+        ("severity", severity.to_owned()),
+        ("memory", memory),
+        ("version", crate::routes::toolbar_version().to_owned()),
+    ];
+    let mut out = format!(
+        r#"<script src="{}/assets/toolbar.js?v={}""#,
+        escape_attr(base),
+        crate::routes::toolbar_version()
+    );
+    for (name, value) in attrs {
+        out.push_str(" data-debugbar-");
+        out.push_str(name);
+        out.push_str("=\"");
+        out.push_str(&escape_attr(&value));
+        out.push('"');
+    }
+    out.push_str(" defer></script>");
+    out
+}
+
+/// Escapes a value for use inside a double-quoted HTML attribute.
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Inserts `snippet` before the last `</body>`. Returns `None` when the
@@ -345,5 +416,44 @@ mod tests {
             "<html><body><p>&lt;/body&gt;</p><script></script></BODY></html>"
         );
         assert!(inject_toolbar("<p>fragment</p>", "x").is_none());
+    }
+
+    #[test]
+    fn snippet_escapes_summary_attributes() {
+        let mut record = RequestRecord {
+            id: "rid".into(),
+            access_key: "key".into(),
+            method: "GET".into(),
+            path: r#"/a"b<c>d&e'f"#.into(),
+            status: 503,
+            duration_ms: 12.3456,
+            ..RequestRecord::default()
+        };
+        record.summary.sql_count = 7;
+        record.warnings.push(crate::record::Warning {
+            kind: "server_error".into(),
+            ..Default::default()
+        });
+        let html = toolbar_snippet("/__debugbar", &record);
+
+        assert!(html.contains(r#"data-debugbar-path="/a&quot;b&lt;c&gt;d&amp;e&#39;f""#));
+        assert!(!html.contains("<c>"));
+        assert_eq!(html.matches('<').count(), 2, "only the script tags: {html}");
+        assert!(html.contains(r#"data-debugbar-status="503""#));
+        assert!(html.contains(r#"data-debugbar-duration="12.346""#));
+        assert!(html.contains(r#"data-debugbar-sql="7""#));
+        assert!(html.contains(r#"data-debugbar-warnings="1""#));
+        assert!(html.contains(r#"data-debugbar-severity="err""#));
+        let src = format!(
+            r#"src="/__debugbar/assets/toolbar.js?v={}""#,
+            crate::routes::toolbar_version()
+        );
+        assert!(html.contains(&src), "{html}");
+        assert!(html.ends_with(" defer></script>"));
+    }
+
+    #[test]
+    fn escape_attr_covers_html_metacharacters() {
+        assert_eq!(escape_attr(r#"<>&"'x"#), "&lt;&gt;&amp;&quot;&#39;x");
     }
 }

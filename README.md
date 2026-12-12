@@ -8,7 +8,7 @@ It is inspired by PHP's Laravel Debugbar, but built for Rust: it hooks into `tra
 
 ## Features
 
-- **In-page toolbar.** Injected into HTML responses. It shows status, duration, query count and warnings, with panels for the timeline, queries, logs, HTTP calls, request, response and browser events. AJAX requests (`fetch` and `XMLHttpRequest`) made by the page appear in a picker.
+- **In-page toolbar.** Injected into HTML responses. It shows status, duration, query count and warnings, with panels for the timeline, queries, logs, HTTP calls, request, response and browser events. AJAX requests (`fetch` and `XMLHttpRequest`) made by the page appear in a picker. The summary row is drawn on first paint from data in the injected tag, so the bar does not flash empty, and it works under a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`).
 - **Dashboard** at `/__debugbar`, with:
   - filters (method, status class, path, minimum duration, warnings only) and live updates over server-sent events
   - a waterfall timeline
@@ -32,7 +32,7 @@ Requires Rust 1.85 or later (edition 2024).
 
 ```toml
 [dependencies]
-rust-debugbar = { git = "https://github.com/samsurijal/rush-debugbar", tag = "v0.3.0" }
+rust-debugbar = { git = "https://github.com/samsurijal/rush-debugbar", tag = "v0.3.1" }
 # Optional integrations:
 # rust-debugbar = { ..., features = ["sqlx", "reqwest"] }
 ```
@@ -250,7 +250,7 @@ All paths are relative to `DEBUGBAR_PATH`. Data endpoints require the bearer tok
 | POST | `/events` | Browser telemetry |
 | GET | `/stream` | Server-sent events, one per new record |
 | GET | `/info` | Process and configuration details |
-| GET | `/assets/toolbar.js` | Toolbar script |
+| GET | `/assets/toolbar.js?v={hash}` | Toolbar script. With the current `v` it is cached for a year (`immutable`); without `v` it is revalidated on each use |
 
 ## Environments
 
@@ -280,7 +280,8 @@ See [SECURITY.md](SECURITY.md) before enabling it anywhere other than a develope
 
 - Allocation counters are process-wide, not per request.
 - Events from tasks spawned without `ctx.scope(..)` are not attached to the request.
-- The toolbar needs the page to allow scripts from the app's own origin. A strict CSP without `'self'` blocks it.
+- The toolbar needs the page to allow scripts from the app's own origin (`script-src 'self'`). It needs no inline scripts or styles: its styles use a constructed stylesheet, so `style-src 'self'` is enough. Browsers without constructable stylesheets (Safari before 16.4, Firefox before 101) fall back to a `<style>` element, which a policy without `'unsafe-inline'` blocks.
+- The injected tag carries the request summary (status, method, route or path, timings and counts) in `data-` attributes. That is the same data the bar shows.
 - Responses larger than 1 MiB, compressed responses and streaming bodies are passed through without capture or injection.
 - Instrumentation overhead has not been benchmarked. The debugbar is a development tool.
 
@@ -290,6 +291,13 @@ See [SECURITY.md](SECURITY.md) before enabling it anywhere other than a develope
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
+```
+
+Browser checks for the toolbar (first paint, layout shift, CSP, caching and the minimized state) run against the demo with Puppeteer and a local Chrome:
+
+```bash
+cargo build --bin rust-debugbar
+cd tests/browser && npm ci && npm test   # CHROME_PATH=... if Chrome is not found
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

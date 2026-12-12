@@ -146,6 +146,91 @@ async fn injects_toolbar_into_html() {
     assert_eq!(text, "ok");
 }
 
+/// Returns the value of `data-debugbar-{name}` in the injected tag.
+fn snippet_attr<'a>(html: &'a str, name: &str) -> &'a str {
+    let marker = format!(r#"data-debugbar-{name}=""#);
+    let start = html.find(&marker).expect(name) + marker.len();
+    let len = html[start..].find('"').unwrap();
+    &html[start..start + len]
+}
+
+#[tokio::test]
+async fn snippet_carries_the_escaped_summary() {
+    let state = dev();
+    let router = state.attach(Router::new().fallback(|| async {
+        (
+            StatusCode::NOT_FOUND,
+            Html("<html><body><p>missing</p></body></html>"),
+        )
+    }));
+    let response = router
+        .oneshot(get_req("/a&b'c%22%3C%3E?q=1"))
+        .await
+        .unwrap();
+    let html = body_string(response).await;
+    let record = only(&state);
+
+    assert_eq!(snippet_attr(&html, "id"), record.id);
+    assert_eq!(snippet_attr(&html, "status"), "404");
+    assert_eq!(snippet_attr(&html, "method"), "GET");
+    assert_eq!(snippet_attr(&html, "path"), "/a&amp;b&#39;c%22%3C%3E");
+    assert_eq!(
+        snippet_attr(&html, "warnings"),
+        record.warnings.len().to_string()
+    );
+    assert_eq!(snippet_attr(&html, "sql"), "0");
+    // The tag is a single element: nothing in the values opened a new one.
+    let tag = &html[html.find("<script").unwrap()..html.find("</script>").unwrap()];
+    assert_eq!(tag.matches('<').count(), 1, "{tag}");
+}
+
+#[tokio::test]
+async fn toolbar_script_is_cached_by_version() {
+    let state = dev();
+    let html = body_string(app(&state).oneshot(get_req("/page")).await.unwrap()).await;
+    let start = html.find(r#"src=""#).unwrap() + 5;
+    let src = &html[start..start + html[start..].find('"').unwrap()];
+    assert!(src.starts_with("/__debugbar/assets/toolbar.js?v="), "{src}");
+    assert_eq!(
+        &src[src.find("?v=").unwrap() + 3..],
+        snippet_attr(&html, "version")
+    );
+
+    let fetch = |uri: String| {
+        let router = app(&state);
+        async move { router.oneshot(get_req(&uri)).await.unwrap() }
+    };
+    let cache = |r: &axum::response::Response| {
+        r.headers()[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let versioned = fetch(src.to_owned()).await;
+    assert_eq!(versioned.status(), StatusCode::OK);
+    assert_eq!(cache(&versioned), "public, max-age=31536000, immutable");
+    assert!(
+        versioned.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("application/javascript")
+    );
+    let body = body_string(versioned).await;
+    assert!(body.contains("rust-debugbar"));
+
+    // The URL used before 0.3.1 keeps working, without the long cache.
+    let plain = fetch("/__debugbar/assets/toolbar.js".into()).await;
+    assert_eq!(plain.status(), StatusCode::OK);
+    assert_eq!(cache(&plain), "no-cache");
+    assert_eq!(body_string(plain).await, body);
+
+    // A version that does not match this build must not be pinned.
+    let stale = fetch("/__debugbar/assets/toolbar.js?v=0123".into()).await;
+    assert_eq!(stale.status(), StatusCode::OK);
+    assert_eq!(cache(&stale), "no-cache");
+}
+
 #[tokio::test]
 async fn no_injection_when_disabled() {
     let state = state(DebugConfig {

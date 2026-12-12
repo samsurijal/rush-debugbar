@@ -1,0 +1,12 @@
+{
+  "name": "rust-debugbar-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Browser checks for the injected toolbar: first paint, layout shift, CSP and caching.",
+  "scripts": {
+    "test": "node toolbar.test.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "23.11.1"
+  }
+}

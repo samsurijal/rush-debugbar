@@ -41,6 +41,25 @@ jobs:
       - name: Doc tests
         run: cargo test --doc --all-features
 
+  browser:
+    name: Toolbar in a real browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build --bin rust-debugbar
+      - name: Browser tests
+        working-directory: tests/browser
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          npm ci
+          npm test
+
   features:
     name: Feature combinations
     runs-on: ubuntu-latest

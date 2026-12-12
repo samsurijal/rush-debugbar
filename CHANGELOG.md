@@ -4,13 +4,30 @@ Notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.1] - 2026-12-12
+
+This release removes the toolbar flicker on page load and in pages that make many AJAX calls.
 
 ### Fixed
 
+- The toolbar is drawn complete on first paint. Before, it was attached as an empty bar and filled in after fetching its record, so every page load showed an empty bar for a moment. The middleware now puts the request summary (status, method, route or path, duration, query, log, HTTP and warning counts) in `data-` attributes of the injected tag, all escaped for HTML attributes. The full record is fetched only when a panel is opened or another request is picked.
+- A minimized toolbar is attached already minimized, instead of appearing full size first.
+- Picking another request keeps the current summary on screen until the new one has loaded, instead of clearing the bar.
+- The toolbar works under a strict Content-Security-Policy (`script-src 'self'; style-src 'self'`). Its styles moved from an inline `<style>` element to a constructed stylesheet, and the timeline no longer uses inline style attributes.
+- The toolbar host element takes no box of its own (`display: contents`), so page CSS for `div` elements cannot make it shift the layout.
 - The in-page toolbar no longer flickers while the page makes fetch or XHR calls. It used to rebuild all of its markup on every tracked call, which also closed the request picker and reset the panel scroll. It now builds its layout once, updates only the parts that changed, and batches redraws into one animation frame.
 - An older request that finishes loading late can no longer overwrite the one currently selected in the toolbar.
 - The dashboard request list updates rows in place instead of redrawing the whole table on each live update.
+
+### Changed
+
+- The toolbar script is requested as `/assets/toolbar.js?v={hash}`, where the hash is taken from the script itself, and that URL is served with `Cache-Control: public, max-age=31536000, immutable`. Pages after the first use the cached copy without a revalidation request. The plain URL still works and is served with `no-cache`, as before.
+- The middleware analyses a request before it injects the toolbar, so the tag can carry the final summary. Records are unchanged.
+- The demo page is served with a strict Content-Security-Policy and no longer uses inline styles or event handlers.
+
+### Added
+
+- Browser tests in `tests/browser` (Puppeteer): every frame with the bar shows the summary, layout shift is 0, host elements keep position, font and colour, no CSP violations, the script comes from the cache on the next visit, and a minimized bar stays minimized across a refresh.
 
 ## [0.3.0] - 2026-12-12
 
@@ -86,5 +103,6 @@ This release turns the 0.1 scaffold into a complete debug toolbar.
 - Explicit SQLx timing helper and Reqwest wrapper.
 - Initial browser instrumentation scaffold.
 
+[0.3.1]: https://github.com/samsurijal/rush-debugbar/releases/tag/v0.3.1
 [0.3.0]: https://github.com/samsurijal/rush-debugbar/releases/tag/v0.3.0
 [0.2.0]: https://github.com/samsurijal/rush-debugbar/releases/tag/v0.2.0

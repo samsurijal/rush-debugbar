@@ -3,7 +3,7 @@
 //! | Method | Path (under the base path) | Purpose |
 //! |---|---|---|
 //! | GET | `` | Dashboard |
-//! | GET | `/assets/toolbar.js` | Toolbar and browser agent |
+//! | GET | `/assets/toolbar.js?v={version}` | Toolbar and browser agent (cached for a year when `v` matches) |
 //! | GET | `/requests` | Record summaries (filterable) |
 //! | DELETE | `/requests` | Clear history |
 //! | GET | `/requests/{id}` | Full record |
@@ -32,11 +32,32 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::convert::Infallible;
+use std::{convert::Infallible, sync::LazyLock};
 use tokio_stream::{StreamExt, wrappers::BroadcastStream};
 
 const DASHBOARD: &str = include_str!("../web/index.html");
 const TOOLBAR: &str = include_str!("../web/toolbar.js");
+
+/// Content hash of the toolbar script. The middleware puts it in the
+/// script URL, so a page can keep the script cached for good: a build with
+/// a different script gets a different URL.
+static TOOLBAR_VERSION: LazyLock<String> =
+    LazyLock::new(|| format!("{:016x}", fnv1a(TOOLBAR.as_bytes())));
+
+pub(crate) fn toolbar_version() -> &'static str {
+    &TOOLBAR_VERSION
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
+        (hash ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+#[derive(Deserialize)]
+struct AssetQuery {
+    v: Option<String>,
+}
 const MAX_BROWSER_EVENTS: usize = 200;
 const MAX_BROWSER_DETAIL: usize = 4096;
 
@@ -101,14 +122,23 @@ async fn dashboard(State(state): State<DebugState>) -> Response {
     no_store(response)
 }
 
-async fn toolbar() -> Response {
+async fn toolbar(Query(query): Query<AssetQuery>) -> Response {
+    // Only the URL that names the current version may be cached for good.
+    // The plain URL (used before 0.3.1) and stale versions still work, but
+    // the browser has to revalidate them.
+    let cache = if query.v.as_deref() == Some(toolbar_version()) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
     (
         [
             (
                 header::CONTENT_TYPE,
                 "application/javascript; charset=utf-8",
             ),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, cache),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         TOOLBAR,
     )

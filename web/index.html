@@ -163,7 +163,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
     $('#cSql').textContent = records.reduce((s, r) => s + r.sql_count, 0);
     $('#cErr').textContent = records.filter((r) => r.error_count > 0).length;
     $('#listEmpty').hidden = records.length > 0;
-    $('#rows').innerHTML = records.map((r) => `
+    paint($('#rows'), records.map((r) => `
       <tr class="row ${r.id === selected ? 'sel' : ''}" data-id="${esc(r.id)}">
         <td><input type="checkbox" data-pick="${esc(r.id)}" ${picked.has(r.id) ? 'checked' : ''}></td>
         <td>${r.kind === 'operation' ? '<span class="pill">op</span> ' : ''}<span class="mono">${esc(r.method)}</span> ${esc(r.path)}${r.route && r.route !== r.path ? ` <span class="muted mono">${esc(r.route)}</span>` : ''}
@@ -172,7 +172,7 @@ h3{font-size:13px;margin:16px 0 6px;color:var(--muted);text-transform:uppercase;
         <td>${ms(r.duration_ms)}</td>
         <td>${r.sql_count ? `${r.sql_count} <span class="muted">· ${ms(r.sql_ms)}</span>` : '<span class="muted">–</span>'}</td>
         <td class="muted">${ago(r.started_at)}</td>
-      </tr>`).join('');
+      </tr>`).join(''));
     $('#compareBtn').disabled = picked.size !== 2;
   }
 

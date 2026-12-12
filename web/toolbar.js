@@ -55,7 +55,7 @@
     if (pageKey) headers['x-debugbar-key'] = pageKey;
     const body = JSON.stringify({ kind, label: String(label).slice(0, 300), at_ms: performance.now() - started, ...extra });
     originalFetch(`${base}/events`, { method: 'POST', headers, body, keepalive: true, credentials: 'same-origin' })
-      .then(() => cache.delete(pageId))
+      .then(() => { cache.delete(pageId); if (current === pageId && openTab === 'browser') render(); })
       .catch(() => {});
   }
 
@@ -142,6 +142,10 @@
     .warnbox{padding:6px 8px;margin-bottom:6px;border-left:3px solid #d29922;background:#1c1a12}
     .warnbox.err{border-color:#f85149;background:#1f1214}
     .x{background:none;border:0;color:#8b949e;font:inherit;cursor:pointer;padding:0 8px}
+    .info,.tabs{display:inline-flex;align-items:center;gap:2px}
+    .info{gap:6px;padding-right:6px}
+    a.tab{display:inline-flex;align-items:center;text-decoration:none}
+    [hidden]{display:none!important}
   </style><div class="bar"></div>`;
   const bar = root.querySelector('.bar');
 
@@ -168,40 +172,81 @@
     }
   }
 
-  async function render() {
-    if (saved.minimized) {
-      bar.className = 'bar min';
-      bar.innerHTML = `<div class="row"><span class="brand" data-act="restore" title="Show debugbar">◆ Debugbar</span></div>`;
-      return;
-    }
-    bar.className = 'bar';
+  // The skeleton is built once. Each render only replaces the parts whose
+  // markup changed, so tracked AJAX calls (or a page that polls) no longer
+  // rebuild the whole bar, close the request picker or reset panel scroll.
+  bar.innerHTML = `
+    <div class="row full">
+      <span class="brand" data-act="minimize" title="Minimize">◆</span>
+      <span class="info"></span>
+      <span class="tabs"></span>
+      <span class="spacer"></span>
+      <select data-act="pick" title="Requests from this page"></select>
+      <a class="tab open" target="_blank" rel="noopener">Open ↗</a>
+      <button class="x" data-act="minimize" title="Minimize">_</button>
+    </div>
+    <div class="row mini" hidden><span class="brand" data-act="restore" title="Show debugbar">◆ Debugbar</span></div>
+    <div class="panel" hidden></div>`;
+  const ui = {
+    full: bar.querySelector('.full'),
+    mini: bar.querySelector('.mini'),
+    info: bar.querySelector('.info'),
+    tabs: bar.querySelector('.tabs'),
+    pick: bar.querySelector('select'),
+    open: bar.querySelector('.open'),
+    panel: bar.querySelector('.panel'),
+  };
+  const painted = new WeakMap();
+  const paint = (el, html) => {
+    if (painted.get(el) === html) return;
+    painted.set(el, html);
+    el.innerHTML = html;
+  };
+  const show = (el, visible) => { el.hidden = !visible; };
+
+  let scheduled = false;
+  let renderSeq = 0;
+  function render() {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; draw(); });
+  }
+
+  async function draw() {
+    const seq = ++renderSeq;
+    const minimized = !!saved.minimized;
+    bar.classList.toggle('min', minimized);
+    show(ui.mini, minimized);
+    show(ui.full, !minimized);
+    if (minimized) { show(ui.panel, false); return; }
+
+    paint(ui.pick, requests.map((r) => `<option value="${esc(r.id)}">${esc(r.label)} · ${esc(r.method)} ${esc(r.url)}${r.status ? ' → ' + r.status : ''}</option>`).join(''));
+    if (ui.pick.value !== current) ui.pick.value = current;
+
     let record;
     try { record = await load(current); } catch (e) {
-      bar.innerHTML = `<div class="row"><span class="brand">◆ Debugbar</span><span class="err">Could not load request (${esc(e.message)})</span><span class="spacer"></span><button class="x" data-act="minimize">_</button></div>`;
+      if (seq !== renderSeq) return;
+      paint(ui.info, `<span class="err">Could not load request (${esc(e.message)})</span>`);
+      paint(ui.tabs, '');
+      show(ui.panel, false);
       return;
     }
-    const s = record.summary || {};
+    // A newer render started while this one waited for the network.
+    if (seq !== renderSeq) return;
+
     const warnCls = record.warnings.some((w) => w.kind === 'panic' || w.kind === 'server_error') ? 'err' : 'warn';
-    const options = requests.map((r) => `<option value="${esc(r.id)}" ${r.id === current ? 'selected' : ''}>${esc(r.label)} · ${esc(r.method)} ${esc(r.url)}${r.status ? ' → ' + r.status : ''}</option>`).join('');
-    const tabs = TABS.map(([key, name]) => {
+    const mem = record.memory ? ` <span class="muted" title="Process-wide allocations during the request">${bytes(record.memory.allocated_bytes)}</span>` : '';
+    paint(ui.info, `<span class="${statusClass(record.status)}">${record.status}</span> <span>${esc(record.method)} ${esc(record.route || record.path)}</span> <span class="muted">${ms(record.duration_ms)}</span>${mem}`);
+    paint(ui.tabs, TABS.map(([key, name]) => {
       const c = countFor(key, record);
       const cls = key === 'warnings' && c ? warnCls : '';
       return `<button class="tab ${openTab === key ? 'on' : ''}" data-tab="${key}">${name}${c !== '' ? `<span class="badge ${cls}">${esc(c)}</span>` : ''}</button>`;
-    }).join('');
-    const mem = record.memory ? `<span class="muted" title="Process-wide allocations during the request">${bytes(record.memory.allocated_bytes)}</span>` : '';
-    bar.innerHTML = `
-      <div class="row">
-        <span class="brand" data-act="minimize" title="Minimize">◆</span>
-        <span class="${statusClass(record.status)}">${record.status}</span>&nbsp;
-        <span>${esc(record.method)} ${esc(record.route || record.path)}</span>&nbsp;
-        <span class="muted">${ms(record.duration_ms)}</span>&nbsp;${mem}
-        ${tabs}
-        <span class="spacer"></span>
-        <select data-act="pick" title="Requests from this page">${options}</select>
-        <a href="${esc(base)}?id=${encodeURIComponent(record.id)}" target="_blank" rel="noopener" class="tab">Open ↗</a>
-        <button class="x" data-act="minimize" title="Minimize">_</button>
-      </div>
-      ${openTab ? `<div class="panel">${panel(openTab, record)}</div>` : ''}`;
+    }).join(''));
+    const href = `${base}?id=${encodeURIComponent(record.id)}`;
+    if (ui.open.getAttribute('href') !== href) ui.open.setAttribute('href', href);
+
+    show(ui.panel, !!openTab);
+    if (openTab) paint(ui.panel, panel(openTab, record));
   }
 
   function detailOf(e) { return e.detail || {}; }

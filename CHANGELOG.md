@@ -4,6 +4,14 @@ Notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The in-page toolbar no longer flickers while the page makes fetch or XHR calls. It used to rebuild all of its markup on every tracked call, which also closed the request picker and reset the panel scroll. It now builds its layout once, updates only the parts that changed, and batches redraws into one animation frame.
+- An older request that finishes loading late can no longer overwrite the one currently selected in the toolbar.
+- The dashboard request list updates rows in place instead of redrawing the whole table on each live update.
+
 ## [0.3.0] - 2026-12-12
 
 This release takes the debugbar beyond web servers, and makes EXPLAIN work on the PostgreSQL versions people actually run.
